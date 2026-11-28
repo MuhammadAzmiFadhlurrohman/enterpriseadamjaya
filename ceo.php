@@ -3,29 +3,72 @@ require_once __DIR__ . '/includes/header.php';
 require_login(); // Admin and CEO can view
 
 // ────────────────────────────────────────────────
-// Parameter Filter Interaktif Eksekutif
+// Parameter Filter Interaktif Eksekutif (Bulan, Tahun, Status)
 // ────────────────────────────────────────────────
 $is_ajax = (isset($_GET['ajax']) && $_GET['ajax'] == '1');
 
-$periode = sanitize($_GET['periode'] ?? 'bulan_ini');
-$status_filter = sanitize($_GET['status'] ?? 'semua');
-
-if (!in_array($periode, ['bulan_ini', 'tahun_ini', 'semua_waktu'])) {
-    $periode = 'bulan_ini';
+// Backward compatibility check for legacy 'periode' query string
+if (isset($_GET['periode']) && !isset($_GET['bulan']) && !isset($_GET['tahun'])) {
+    $p = sanitize($_GET['periode']);
+    if ($p === 'bulan_ini') {
+        $bulan = date('m');
+        $tahun = date('Y');
+    } elseif ($p === 'tahun_ini') {
+        $bulan = '';
+        $tahun = date('Y');
+    } elseif ($p === 'semua_waktu') {
+        $bulan = '';
+        $tahun = '';
+    } else {
+        $bulan = date('m');
+        $tahun = date('Y');
+    }
+} else {
+    // Default Bulan Ini & Tahun Sekarang
+    $bulan = isset($_GET['bulan']) ? sanitize($_GET['bulan']) : date('m');
+    if ($bulan !== '') {
+        $bulan = str_pad((string)(int)$bulan, 2, '0', STR_PAD_LEFT);
+    }
+    $tahun = isset($_GET['tahun']) ? sanitize($_GET['tahun']) : date('Y');
 }
+
+$status_filter = sanitize($_GET['status'] ?? 'semua');
 if (!in_array($status_filter, ['semua', 'lunas', 'piutang'])) {
     $status_filter = 'semua';
 }
+
+$months_map = [
+    '01' => 'Januari', '02' => 'Februari', '03' => 'Maret', '04' => 'April',
+    '05' => 'Mei', '06' => 'Juni', '07' => 'Juli', '08' => 'Agustus',
+    '09' => 'September', '10' => 'Oktober', '11' => 'November', '12' => 'Desember'
+];
+
+if ($bulan !== '' && !empty($tahun)) {
+    $periode_text = ($months_map[$bulan] ?? 'Bulan ' . $bulan) . ' ' . $tahun;
+} elseif ($bulan !== '') {
+    $periode_text = 'Semua Tahun, ' . ($months_map[$bulan] ?? 'Bulan ' . $bulan);
+} elseif (!empty($tahun)) {
+    $periode_text = 'Tahun ' . $tahun . ' (Semua Bulan)';
+} else {
+    $periode_text = 'Sepanjang Waktu (All-Time)';
+}
+
+$status_text_map = [
+    'semua' => 'Semua Transaksi',
+    'lunas' => 'Hanya Lunas (100%)',
+    'piutang' => 'Hanya Piutang / Cicilan'
+];
 
 // ────────────────────────────────────────────────
 // 1. Filter Query Pengajuan (Omzet, Pemasukan Riil, Piutang)
 // ────────────────────────────────────────────────
 $where_p = ["1=1"];
 
-if ($periode === 'bulan_ini') {
-    $where_p[] = "MONTH(p.created_at) = MONTH(CURRENT_DATE()) AND YEAR(p.created_at) = YEAR(CURRENT_DATE())";
-} elseif ($periode === 'tahun_ini') {
-    $where_p[] = "YEAR(p.created_at) = YEAR(CURRENT_DATE())";
+if ($bulan !== '') {
+    $where_p[] = "MONTH(p.created_at) = " . (int)$bulan;
+}
+if (!empty($tahun)) {
+    $where_p[] = "YEAR(p.created_at) = " . (int)$tahun;
 }
 
 if ($status_filter === 'lunas') {
@@ -57,10 +100,11 @@ $row_kpi_p = mysqli_fetch_assoc($res_kpi_p) ?: [
 // 2. Filter Query Pengeluaran Kas (Tabel pengeluaran_header)
 // ────────────────────────────────────────────────
 $where_exp = ["1=1"];
-if ($periode === 'bulan_ini') {
-    $where_exp[] = "MONTH(tanggal) = MONTH(CURRENT_DATE()) AND YEAR(tanggal) = YEAR(CURRENT_DATE())";
-} elseif ($periode === 'tahun_ini') {
-    $where_exp[] = "YEAR(tanggal) = YEAR(CURRENT_DATE())";
+if ($bulan !== '') {
+    $where_exp[] = "MONTH(tanggal) = " . (int)$bulan;
+}
+if (!empty($tahun)) {
+    $where_exp[] = "YEAR(tanggal) = " . (int)$tahun;
 }
 $where_exp_sql = implode(" AND ", $where_exp);
 
@@ -92,8 +136,11 @@ if ($is_ajax) {
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode([
         'success' => true,
-        'periode' => $periode,
+        'bulan' => $bulan,
+        'tahun' => $tahun,
         'status' => $status_filter,
+        'periode_text' => $periode_text,
+        'status_text' => $status_text_map[$status_filter] ?? 'Semua Transaksi',
         'total_omzet_bruto' => $total_omzet_bruto,
         'total_omzet_bruto_fmt' => formatRupiah($total_omzet_bruto),
         'pemasukan_riil' => $pemasukan_riil,
@@ -191,11 +238,6 @@ $periode_text_map = [
     'bulan_ini' => 'Bulan Ini (' . date('F Y') . ')',
     'tahun_ini' => 'Tahun Ini (' . date('Y') . ')',
     'semua_waktu' => 'Sepanjang Waktu (All-Time)'
-];
-$status_text_map = [
-    'semua' => 'Semua Transaksi',
-    'lunas' => 'Hanya Lunas (100%)',
-    'piutang' => 'Hanya Piutang / Cicilan'
 ];
 ?>
 
@@ -576,16 +618,34 @@ $status_text_map = [
 
             <!-- Right: Filter Controls -->
             <div class="filter-exec-controls">
-                <!-- Filter Periode Capsule -->
+                <!-- Filter Bulan Capsule -->
                 <div class="filter-pill-item">
                     <span class="filter-pill-label">
                         <i class="fa-regular fa-calendar-days text-wine"></i>
-                        <span>Periode</span>
+                        <span>Bulan</span>
                     </span>
-                    <select name="periode" id="filterPeriode" class="form-select filter-pill-select" onchange="triggerFilterChange()">
-                        <option value="bulan_ini" <?= $periode === 'bulan_ini' ? 'selected' : ''; ?>>Bulan Ini (<?= date('M Y'); ?>)</option>
-                        <option value="tahun_ini" <?= $periode === 'tahun_ini' ? 'selected' : ''; ?>>Tahun Ini (<?= date('Y'); ?>)</option>
-                        <option value="semua_waktu" <?= $periode === 'semua_waktu' ? 'selected' : ''; ?>>Sepanjang Waktu</option>
+                    <select name="bulan" id="filterBulan" class="form-select filter-pill-select" style="min-width: 140px;" onchange="triggerFilterChange()">
+                        <option value="" <?= ($bulan === '') ? 'selected' : ''; ?>>Semua Bulan</option>
+                        <?php foreach ($months_map as $m_num => $m_name): 
+                            $m_val = str_pad((string)$m_num, 2, '0', STR_PAD_LEFT);
+                            $is_sel = ($bulan !== '' && (int)$bulan === (int)$m_num);
+                        ?>
+                            <option value="<?= $m_val; ?>" <?= $is_sel ? 'selected' : ''; ?>><?= $m_name; ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <!-- Filter Tahun Capsule -->
+                <div class="filter-pill-item">
+                    <span class="filter-pill-label">
+                        <i class="fa-regular fa-calendar text-wine"></i>
+                        <span>Tahun</span>
+                    </span>
+                    <select name="tahun" id="filterTahun" class="form-select filter-pill-select" style="min-width: 115px;" onchange="triggerFilterChange()">
+                        <option value="" <?= (empty($tahun)) ? 'selected' : ''; ?>>Semua Tahun</option>
+                        <?php for ($y = date('Y'); $y >= 2024; $y--): ?>
+                            <option value="<?= $y; ?>" <?= ((string)$tahun === (string)$y) ? 'selected' : ''; ?>><?= $y; ?></option>
+                        <?php endfor; ?>
                     </select>
                 </div>
 
@@ -713,7 +773,7 @@ $status_text_map = [
     <div>
         <span class="badge bg-light text-secondary border px-2 py-1 fw-semibold" style="font-size: 0.72rem;">
             <i class="fa-solid fa-filter me-1 text-wine"></i>
-            <?= $periode_text_map[$periode] ?? 'Bulan Ini'; ?> &bull; <?= $status_text_map[$status_filter] ?? 'Semua'; ?>
+            <span id="badgePeriodeText"><?= e($periode_text); ?></span> &bull; <span id="badgeStatusText"><?= $status_text_map[$status_filter] ?? 'Semua Transaksi'; ?></span>
         </span>
     </div>
 </div>
@@ -852,19 +912,22 @@ $status_text_map = [
 // Logika Interaktif Filter Dashboard Eksekutif
 // ────────────────────────────────────────────────
 function triggerFilterChange() {
-    const periode = document.getElementById('filterPeriode').value;
+    const bulan = document.getElementById('filterBulan').value;
+    const tahun = document.getElementById('filterTahun').value;
     const status = document.getElementById('filterStatus').value;
     const spinner = document.getElementById('filterSpinner');
     if (spinner) spinner.classList.remove('d-none');
 
     // Update query URL di address bar tanpa reload paksa
     const url = new URL(window.location.href);
-    url.searchParams.set('periode', periode);
+    if (bulan !== '') { url.searchParams.set('bulan', bulan); } else { url.searchParams.delete('bulan'); }
+    if (tahun !== '') { url.searchParams.set('tahun', tahun); } else { url.searchParams.delete('tahun'); }
     url.searchParams.set('status', status);
-    window.history.replaceState({ periode, status }, '', url.toString());
+    url.searchParams.delete('periode'); // hapus parameter lama jika ada
+    window.history.replaceState({ bulan, tahun, status }, '', url.toString());
 
     // Ambil data terbaru via AJAX
-    fetch(`ceo.php?ajax=1&periode=${encodeURIComponent(periode)}&status=${encodeURIComponent(status)}`)
+    fetch(`ceo.php?ajax=1&bulan=${encodeURIComponent(bulan)}&tahun=${encodeURIComponent(tahun)}&status=${encodeURIComponent(status)}`)
         .then(res => {
             if (!res.ok) throw new Error('Network error');
             return res.json();
@@ -898,6 +961,16 @@ function triggerFilterChange() {
                         badgeEl.innerHTML = `<span class="badge bg-danger px-2 py-0.5 text-white fw-bold shadow-sm" style="font-size: 0.65rem;"><i class="fa-solid fa-circle-exclamation me-0.5"></i> Defisit</span>`;
                     }
                 }
+
+                // Update badge teks periode & status di audit bar
+                const badgePeriode = document.getElementById('badgePeriodeText');
+                if (badgePeriode && data.periode_text) {
+                    badgePeriode.innerText = data.periode_text;
+                }
+                const badgeStatus = document.getElementById('badgeStatusText');
+                if (badgeStatus && data.status_text) {
+                    badgeStatus.innerText = data.status_text;
+                }
             }
         })
         .catch(err => {
@@ -921,7 +994,10 @@ function animateCardValue(id, newText) {
 }
 
 function resetFilter() {
-    document.getElementById('filterPeriode').value = 'bulan_ini';
+    const curMonth = '<?= date('m'); ?>';
+    const curYear = '<?= date('Y'); ?>';
+    document.getElementById('filterBulan').value = curMonth;
+    document.getElementById('filterTahun').value = curYear;
     document.getElementById('filterStatus').value = 'semua';
     triggerFilterChange();
 }
