@@ -36,19 +36,32 @@ if (!empty($tahun)) {
 }
 
 if (!empty($search)) {
-    // Pencarian berdasarkan keterangan / beban kas, ID nota, atau nama item rincian
-    $where_clauses[] = "(h.keterangan LIKE ? OR h.custom_id LIKE ? OR EXISTS (SELECT 1 FROM pengeluaran_detail d_s WHERE d_s.pengeluaran_id = h.id AND d_s.nama_item LIKE ?))";
+    // Pencarian komprehensif: keterangan / beban kas, ID nota, nama item rincian di dalamnya, atau kategori item
+    $where_clauses[] = "(
+        h.keterangan LIKE ? 
+        OR h.custom_id LIKE ? 
+        OR EXISTS (
+            SELECT 1 FROM pengeluaran_detail d_s 
+            WHERE d_s.pengeluaran_id = h.id 
+            AND (d_s.nama_item LIKE ? OR d_s.kategori LIKE ?)
+        )
+    )";
     $s_term = "%" . $search . "%";
     $params[] = $s_term;
     $params[] = $s_term;
     $params[] = $s_term;
-    $types .= "sss";
+    $params[] = $s_term;
+    $types .= "ssss";
 }
 
 $where_sql = implode(" AND ", $where_clauses);
 
 $query = "SELECT h.*, u.username, 
-          (SELECT COUNT(*) FROM pengeluaran_detail d WHERE d.pengeluaran_id = h.id) as total_items 
+          (SELECT COUNT(*) FROM pengeluaran_detail d WHERE d.pengeluaran_id = h.id) as total_items,
+          (SELECT GROUP_CONCAT(CONCAT(d.nama_item, ' ', IFNULL(d.kategori, '')) SEPARATOR ' ') 
+           FROM pengeluaran_detail d WHERE d.pengeluaran_id = h.id) as item_search_text,
+          (SELECT GROUP_CONCAT(d.nama_item SEPARATOR ', ') 
+           FROM pengeluaran_detail d WHERE d.pengeluaran_id = h.id) as item_names_preview 
           FROM pengeluaran_header h 
           JOIN users u ON h.user_id = u.id 
           WHERE $where_sql 
@@ -151,17 +164,17 @@ while ($row = mysqli_fetch_assoc($result)) {
             </div>
         </div>
 
-        <!-- Modern Search Row: Keterangan / Beban Kas -->
+        <!-- Modern Search Row: Keterangan / Beban Kas & Item di dalamnya -->
         <div class="filter-search-row">
             <div class="filter-search-group">
-                <label><i class="fa-solid fa-magnifying-glass me-1"></i> Cari Keterangan / Beban Kas</label>
+                <label><i class="fa-solid fa-magnifying-glass me-1"></i> Cari Keterangan, ID Nota, atau Item Rincian Pengeluaran</label>
                 <div class="search-input-wrapper">
                     <i class="fa-solid fa-search search-icon"></i>
                     <input type="text" 
                            name="search" 
                            id="searchInputPengeluaran" 
                            class="search-input-field" 
-                           placeholder="Ketik keterangan beban kas operasional, ID nota, atau nama item..." 
+                           placeholder="Ketik nama item (contoh: Pak Ase, papan pines, lakban, wrapping), kategori, beban kas, atau ID nota..." 
                            value="<?= e($search); ?>" 
                            onkeyup="filterPengeluaranTableLive(this.value)" 
                            autocomplete="off">
@@ -204,8 +217,9 @@ while ($row = mysqli_fetch_assoc($result)) {
                     <?php foreach ($headers_data as $h): 
                         $ket = $h['keterangan'] ?? $h['judul'] ?? 'Pengeluaran Kas Operasional';
                         if (empty(trim($ket))) $ket = 'Pengeluaran Kas Operasional';
+                        $search_corpus = strtolower($h['custom_id'] . ' ' . $ket . ' ' . ($h['item_search_text'] ?? '') . ' ' . ($h['item_names_preview'] ?? '') . ' ' . $h['username']);
                     ?>
-                        <tr class="pengeluaran-row" id="row-pengeluaran-<?= $h['id']; ?>">
+                        <tr class="pengeluaran-row" id="row-pengeluaran-<?= $h['id']; ?>" data-search="<?= e($search_corpus); ?>">
                             <td data-label="ID Nota Kas">
                                 <span class="id-chip">#<?= e($h['custom_id']); ?></span>
                             </td>
@@ -215,7 +229,15 @@ while ($row = mysqli_fetch_assoc($result)) {
                             </td>
                             <td data-label="Keterangan / Beban Kas">
                                 <strong class="text-dark d-block fs-6"><?= e($ket); ?></strong>
-                                <small class="text-muted d-block"><i class="fa-solid fa-calendar-day me-1 text-gold"></i> Waktu Input: <?= date('d M Y, H:i', strtotime($h['created_at'])); ?></small>
+                                <?php if (!empty($h['item_names_preview'])): ?>
+                                    <div class="mt-1 d-inline-flex align-items-center gap-1.5 px-2 py-0.5 rounded-2 bg-light border border-secondary-subtle" style="font-size: 0.72rem; max-width: 100%;">
+                                        <i class="fa-solid fa-boxes-stacked text-wine" style="font-size: 0.7rem;"></i>
+                                        <span class="text-dark fw-semibold text-truncate" title="<?= e($h['item_names_preview']); ?>">
+                                            <span class="text-muted">Item:</span> <?= e($h['item_names_preview']); ?>
+                                        </span>
+                                    </div>
+                                <?php endif; ?>
+                                <small class="text-muted d-block mt-0.5"><i class="fa-solid fa-calendar-day me-1 text-gold"></i> Waktu Input: <?= date('d M Y, H:i', strtotime($h['created_at'])); ?></small>
                             </td>
                             <td data-label="Total Item">
                                 <span class="badge-status info"><i class="fa-solid fa-layer-group"></i> <?= $h['total_items']; ?> Item</span>
@@ -300,8 +322,11 @@ function filterPengeluaranTableLive(query) {
     let visibleCount = 0;
     
     rows.forEach(row => {
-        const text = row.textContent.toLowerCase();
-        if (!q || text.includes(q)) {
+        const searchAttr = (row.getAttribute('data-search') || '').toLowerCase();
+        const textContent = row.textContent.toLowerCase();
+        const fullHaystack = searchAttr + ' ' + textContent;
+        
+        if (!q || fullHaystack.includes(q)) {
             row.style.display = '';
             visibleCount++;
         } else {
