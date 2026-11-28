@@ -52,12 +52,55 @@ while ($t = mysqli_fetch_assoc($res_trend)) {
 }
 
 // Status bayar breakdown
-$res_pay = mysqli_query($conn, "SELECT status_pembayaran, COUNT(id) as total FROM pengajuan GROUP BY status_pembayaran");
+$query_pay = "SELECT 
+    CASE 
+        WHEN status_pembayaran IN ('dibayar', 'lunas') OR (sisa_pembayaran <= 0 AND jumlah_dibayar > 0) THEN 'Sudah Lunas'
+        WHEN status_pembayaran = 'cicilan' OR (jumlah_dibayar > 0 AND sisa_pembayaran > 0) THEN 'Cicilan / DP'
+        ELSE 'Belum Lunas'
+    END AS status_kategori,
+    COUNT(id) AS total 
+FROM pengajuan 
+GROUP BY status_kategori";
+
+$res_pay = mysqli_query($conn, $query_pay);
+
+$pay_counts = [
+    'Sudah Lunas'  => 0,
+    'Cicilan / DP' => 0,
+    'Belum Lunas'  => 0,
+];
+
+while ($p = mysqli_fetch_assoc($res_pay)) {
+    $cat = $p['status_kategori'];
+    if (isset($pay_counts[$cat])) {
+        $pay_counts[$cat] = (int)$p['total'];
+    } else {
+        $pay_counts['Belum Lunas'] += (int)$p['total'];
+    }
+}
+
+$pay_color_map = [
+    'Sudah Lunas'  => '#1E8A5B',
+    'Cicilan / DP' => '#C9973E',
+    'Belum Lunas'  => '#B23A3A',
+];
+
 $pay_labels = [];
 $pay_values = [];
-while ($p = mysqli_fetch_assoc($res_pay)) {
-    $pay_labels[] = ($p['status_pembayaran'] === 'dibayar') ? 'Sudah Lunas' : 'Belum Lunas';
-    $pay_values[] = (int)$p['total'];
+$pay_colors = [];
+
+foreach ($pay_counts as $label => $total) {
+    if ($total > 0) {
+        $pay_labels[] = $label;
+        $pay_values[] = $total;
+        $pay_colors[] = $pay_color_map[$label];
+    }
+}
+
+if (empty($pay_labels)) {
+    $pay_labels = ['Belum Ada Transaksi'];
+    $pay_values = [1];
+    $pay_colors = ['#CBD5E1'];
 }
 
 // ========================================================
@@ -66,7 +109,7 @@ while ($p = mysqli_fetch_assoc($res_pay)) {
 $query_top_buyers = "SELECT nama_pembeli, telepon_pembeli, 
                             COUNT(id) as total_trx, 
                             SUM(CAST(estimasi_dana AS DECIMAL(15,2))) as total_belanja,
-                            SUM(CASE WHEN status_pembayaran = 'dibayar' THEN 1 ELSE 0 END) as total_lunas
+                            SUM(CASE WHEN status_pembayaran IN ('dibayar', 'lunas') OR (sisa_pembayaran <= 0 AND jumlah_dibayar > 0) THEN 1 ELSE 0 END) as total_lunas
                      FROM pengajuan 
                      WHERE nama_pembeli IS NOT NULL AND TRIM(nama_pembeli) != ''
                      GROUP BY nama_pembeli, telepon_pembeli
@@ -423,6 +466,7 @@ document.addEventListener("DOMContentLoaded", function() {
     // ──────────────────────────────────────────────
     const payData   = <?= json_encode($pay_values); ?>;
     const payLabels = <?= json_encode($pay_labels); ?>;
+    const payColors = <?= json_encode($pay_colors); ?>;
     let payCurrent  = payData.map(() => 0);
 
     const pieChart = new Chart(document.getElementById('payRatioChart').getContext('2d'), {
@@ -431,7 +475,7 @@ document.addEventListener("DOMContentLoaded", function() {
             labels: payLabels,
             datasets: [{
                 data: [...payCurrent],
-                backgroundColor: ['#1E8A5B', '#B23A3A'],
+                backgroundColor: payColors,
                 borderWidth: 3,
                 borderColor: '#ffffff',
                 hoverOffset: 10
@@ -440,7 +484,28 @@ document.addEventListener("DOMContentLoaded", function() {
         options: {
             responsive: true,
             maintainAspectRatio: false,
-            animation: { duration: 600, easing: 'easeOutQuart' }
+            animation: { duration: 600, easing: 'easeOutQuart' },
+            plugins: {
+                legend: {
+                    position: 'top',
+                    labels: {
+                        boxWidth: 14,
+                        boxHeight: 14,
+                        padding: 12,
+                        font: { family: "'Inter', sans-serif", size: 12, weight: '500' }
+                    }
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            const val = context.raw || 0;
+                            const total = payData.reduce((a, b) => a + b, 0);
+                            const pct = total > 0 ? ((val / total) * 100).toFixed(1) : 0;
+                            return ` ${context.label}: ${val} Nota (${pct}%)`;
+                        }
+                    }
+                }
+            }
         }
     });
 
