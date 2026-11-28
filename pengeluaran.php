@@ -164,17 +164,17 @@ while ($row = mysqli_fetch_assoc($result)) {
             </div>
         </div>
 
-        <!-- Modern Search Row: Keterangan / Beban Kas & Item di dalamnya -->
+        <!-- Modern Search Row: Keterangan / Beban Kas -->
         <div class="filter-search-row">
             <div class="filter-search-group">
-                <label><i class="fa-solid fa-magnifying-glass me-1"></i> Cari Keterangan, ID Nota, atau Item Rincian Pengeluaran</label>
+                <label><i class="fa-solid fa-magnifying-glass me-1"></i> Cari Keterangan / Beban Kas</label>
                 <div class="search-input-wrapper">
                     <i class="fa-solid fa-search search-icon"></i>
                     <input type="text" 
                            name="search" 
                            id="searchInputPengeluaran" 
                            class="search-input-field" 
-                           placeholder="Ketik nama item (contoh: Pak Ase, papan pines, lakban, wrapping), kategori, beban kas, atau ID nota..." 
+                           placeholder="Ketik keterangan pengeluaran, nomor nota, atau item rincian..." 
                            value="<?= e($search); ?>" 
                            onkeyup="filterPengeluaranTableLive(this.value)" 
                            autocomplete="off">
@@ -229,15 +229,7 @@ while ($row = mysqli_fetch_assoc($result)) {
                             </td>
                             <td data-label="Keterangan / Beban Kas">
                                 <strong class="text-dark d-block fs-6"><?= e($ket); ?></strong>
-                                <?php if (!empty($h['item_names_preview'])): ?>
-                                    <div class="mt-1 d-inline-flex align-items-center gap-1.5 px-2 py-0.5 rounded-2 bg-light border border-secondary-subtle" style="font-size: 0.72rem; max-width: 100%;">
-                                        <i class="fa-solid fa-boxes-stacked text-wine" style="font-size: 0.7rem;"></i>
-                                        <span class="text-dark fw-semibold text-truncate" title="<?= e($h['item_names_preview']); ?>">
-                                            <span class="text-muted">Item:</span> <?= e($h['item_names_preview']); ?>
-                                        </span>
-                                    </div>
-                                <?php endif; ?>
-                                <small class="text-muted d-block mt-0.5"><i class="fa-solid fa-calendar-day me-1 text-gold"></i> Waktu Input: <?= date('d M Y, H:i', strtotime($h['created_at'])); ?></small>
+                                <small class="text-muted d-block"><i class="fa-solid fa-calendar-day me-1 text-gold"></i> Waktu Input: <?= date('d M Y, H:i', strtotime($h['created_at'])); ?></small>
                             </td>
                             <td data-label="Total Item">
                                 <span class="badge-status info"><i class="fa-solid fa-layer-group"></i> <?= $h['total_items']; ?> Item</span>
